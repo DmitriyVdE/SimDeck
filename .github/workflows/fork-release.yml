@@ -25,12 +25,13 @@ jobs:
       matrix:
         include:
           - platform: macos-arm64
-            runner: macos-latest
+            runner: macos-15
             build_cmd: |
               SIMDECK_BUILD_TARGET=aarch64-apple-darwin npm run build:cli
               cp build/simdeck-bin build/simdeck-bin-darwin-arm64
+          # Intel runner: a separate pool from the often full arm64 one, and a native x64 build.
           - platform: macos-x64
-            runner: macos-latest
+            runner: macos-13
             build_cmd: |
               SIMDECK_DISABLE_X264=1 SIMDECK_BUILD_TARGET=x86_64-apple-darwin npm run build:cli
               cp build/simdeck-bin build/simdeck-bin-darwin-x64
