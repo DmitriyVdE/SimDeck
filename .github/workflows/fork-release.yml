@@ -1,0 +1,119 @@
+# Fork release for Seshboard (DmitriyVdE/SimDeck only).
+#
+# Seshboard runs SimDeck with fixes that are still open upstream (NativeScript/SimDeck#95, #96, #97, #98). Until they
+# are merged and released, Seshboard downloads this fork's binaries instead. Pushing a tag `seshboard-v*` from the
+# `seshboard` branch builds the same native artifacts as release.yml and attaches them to a GitHub release in this
+# fork, with SHA256SUMS. Nothing is published to npm, and the macOS binary is only ad-hoc signed.
+
+name: Fork release
+
+on:
+  push:
+    tags:
+      - "seshboard-v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    if: ${{ github.repository == 'DmitriyVdE/SimDeck' }}
+    name: Build ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - platform: macos-arm64
+            runner: macos-latest
+            build_cmd: |
+              SIMDECK_BUILD_TARGET=aarch64-apple-darwin npm run build:cli
+              cp build/simdeck-bin build/simdeck-bin-darwin-arm64
+          - platform: macos-x64
+            runner: macos-latest
+            build_cmd: |
+              SIMDECK_DISABLE_X264=1 SIMDECK_BUILD_TARGET=x86_64-apple-darwin npm run build:cli
+              cp build/simdeck-bin build/simdeck-bin-darwin-x64
+          - platform: linux-x64
+            runner: ubuntu-latest
+            build_cmd: |
+              SIMDECK_DISABLE_X264=1 SIMDECK_BUILD_TARGET=x86_64-unknown-linux-gnu npm run build:cli
+              cp build/simdeck-bin build/simdeck-bin-linux-x64
+          - platform: windows-x64
+            runner: windows-latest
+            build_cmd: |
+              export SIMDECK_DISABLE_X264=1
+              export SIMDECK_BUILD_TARGET=x86_64-pc-windows-msvc
+              npm run build:cli
+              cp build/simdeck-bin.exe build/simdeck-bin-win32-x64.exe
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc
+
+      - name: Install native build dependencies
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            brew install pkg-config x264
+          elif [[ "$RUNNER_OS" == "Linux" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y pkg-config libx264-dev
+          fi
+
+      - run: npm ci
+
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          ${{ matrix.build_cmd }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: simdeck-native-${{ matrix.platform }}
+          path: |
+            build/simdeck-bin-darwin-arm64
+            build/simdeck-bin-darwin-x64
+            build/simdeck-bin-linux-x64
+            build/simdeck-bin-win32-x64.exe
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: simdeck-native-*
+          merge-multiple: true
+
+      - name: Universal macOS binary and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd artifacts
+          lipo -create -output simdeck-bin simdeck-bin-darwin-arm64 simdeck-bin-darwin-x64
+          codesign --force --sign - simdeck-bin
+          lipo -info simdeck-bin
+          rm simdeck-bin-darwin-arm64 simdeck-bin-darwin-x64
+          chmod +x simdeck-bin simdeck-bin-linux-x64
+          shasum -a 256 simdeck-bin simdeck-bin-linux-x64 simdeck-bin-win32-x64.exe > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --title "$TAG" --notes "SimDeck 0.2.1 with the fixes from NativeScript/SimDeck#95, #96, #97 and #98, for Seshboard. Not signed by nStudio: the macOS binary is ad-hoc signed." \
+            artifacts/simdeck-bin artifacts/simdeck-bin-linux-x64 artifacts/simdeck-bin-win32-x64.exe artifacts/SHA256SUMS
